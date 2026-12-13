@@ -6,7 +6,7 @@ void setup() {
   pinMode(7, OUTPUT);
 }
 
-u8 shim_regs[2] = {0};
+u8 shim_regs[20] = {0};
 
 byte buffer[256] = {0};
 
