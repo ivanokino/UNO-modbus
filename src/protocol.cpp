@@ -1,0 +1,314 @@
+#pragma once
+#include <Arduino.h>
+
+#include "headers.h"
+extern byte shim_regs[20];
+
+u16 get_double(const byte *addr) { return (*addr << 8) | *(addr + 1); }
+
+static void value_error(u8 *data, struct packet *packet);
+static void data_addr_error(u8 *data, struct packet *packet);
+
+u16 crc = 0;
+
+void parse_packet(struct packet *packet, long len) {
+  byte *data = &packet->data;
+
+  switch (packet->func_code) {
+  case 1: { // READ MULTIPLE COILS
+    /*
+     * Request:
+     *   data[0..1] - starting address (2 bytes)
+     *   data[2..3] - quantity of coils (2 bytes)
+     *
+     * Response:
+     *   data[0]    - byte count (quantity / 8)
+     *   data[1..]  - coil status (1 bit per coil)
+     */
+
+    u16 toread_start = get_double(data);
+    u16 toread_count = get_double(data + 2);
+
+    if (toread_start + toread_count > 20) {
+      value_error(data, packet);
+      return;
+    }
+
+    if (toread_start >= 20 || toread_count > 20) {
+      data_addr_error(data, packet);
+      return;
+    }
+
+    byte curr_byte = 0;
+    byte write_counter = 0;
+    byte bit_counter = 0;
+
+    for (u16 i = toread_start; i < toread_start + toread_count; i++) {
+      if (digitalRead(i)) {
+        curr_byte |= (1 << bit_counter);
+      }
+      bit_counter++;
+
+      if (bit_counter == 8) {
+        data[write_counter + 1] = curr_byte;
+        bit_counter = 0;
+        curr_byte = 0;
+        write_counter++;
+      }
+    }
+
+    if (bit_counter > 0) {
+      data[write_counter + 1] = curr_byte;
+      write_counter++;
+    }
+
+    // Response
+    data[0] = write_counter;          // byte count
+    u8 total_len = write_counter + 5; // header(4) + bytecount(1) + CRC(2) - 2
+    crc = make_checksum((u8 *)packet, total_len - 2);
+    memcpy(&data[write_counter + 1], &crc, 2); // +1 for bytecount
+    Serial.write((u8 *)packet, total_len);
+    break;
+  }
+
+  case 5: { // WRITE SINGLE COIL
+    /*
+     * Request:
+     *   data[0..1] - coil address (2 bytes)
+     *   data[2..3] - value: 0xFF00 = ON, 0x0000 = OFF, big-endian
+     *
+     * Response: request echo
+     */
+
+    u16 addr = get_double(&packet->data);
+    u16 value = get_double(&packet->data + 2);
+
+    if (addr >= 20) {
+      data_addr_error(data, packet);
+      return;
+    }
+
+    if (value == 0xFF00) {
+      pinMode(addr, OUTPUT);
+      digitalWrite(addr, HIGH);
+    } else {
+      pinMode(addr, OUTPUT);
+      digitalWrite(addr, LOW);
+    }
+
+    Serial.write((u8 *)packet, len);
+    break;
+  }
+
+  case 15: { // WRITE MULTIPLE COILS
+    /*
+     * Request:
+     *   data[0..1] - first coil address (2 bytes)
+     *   data[2..3] - number of coils to write (2 bytes)
+     *   data[4]    - byte count (1 byte)
+     *   data[5..]  - coil values (packed bits)
+     *
+     * Response:
+     *   data[0..1] - first coil address (2 bytes)
+     *   data[2..3] - number of coils written (2 bytes)
+     */
+
+    u16 towrite_start = get_double(data);
+    u16 towrite_count = get_double(data + 2);
+    u8 data_byte_count = data[4];
+
+    if (towrite_start >= 20 || towrite_count > 20) {
+      data_addr_error(data, packet);
+      return;
+    }
+
+    u8 bytes_read = 0;
+    u8 curr_bit = 0;
+
+    for (u16 i = towrite_start; i < towrite_start + towrite_count; i++) {
+      u8 curr_byte = data[5 + bytes_read];
+
+      if (curr_byte & (1 << curr_bit)) {
+        pinMode(i, OUTPUT);
+        digitalWrite(i, 1);
+      } else {
+        pinMode(i, OUTPUT);
+        digitalWrite(i, 0);
+      }
+
+      curr_bit++;
+      if (curr_bit == 8) {
+        bytes_read++;
+        curr_bit = 0;
+      }
+    }
+
+    u16 resp_crc = make_checksum((u8 *)packet, 6); // first 6 bytes + CRC
+    memcpy((u8 *)packet + 6, &resp_crc, 2);
+    Serial.write((u8 *)packet, 8);
+    break;
+  }
+
+  case 6: { // WRITE SINGLE REGISTER
+    /*
+     * Request:
+     *   data[0..1] - register address (2 bytes)
+     *   data[2..3] - value to write (2 bytes)
+     *
+     * Response: request echo
+     */
+
+    u16 register_addr = get_double(data);
+    u16 register_value = get_double(data + 2);
+
+    if (register_addr >= 20) {
+      data_addr_error((u8 *)data, packet);
+      return;
+    }
+
+    if (register_value > 255) {
+      value_error((u8 *)data, packet);
+      return;
+    }
+
+    pinMode(register_addr, OUTPUT);
+    shim_regs[register_addr] = register_value;
+    analogWrite(register_addr, register_value);
+
+    // Normal response (request echo)
+    Serial.write((u8 *)packet, 8);
+    break;
+  }
+
+  case 16: { // WRITE MULTIPLE REGISTERS
+    /*
+     * Request:
+     *   data[0..1] - starting address (2 bytes)
+     *   data[2..3] - quantity of registers (2 bytes)
+     *   data[4]    - byte count (1 byte)
+     *   data[5..]  - register values (2 bytes each)
+     *
+     * Response:
+     *   data[0..1] - starting address (2 bytes)
+     *   data[2..3] - quantity of registers written (2 bytes)
+     */
+
+    u16 start_addr = get_double(data);
+    u16 reg_quantity = get_double(data + 2);
+    u8 byte_count = data[4];
+    u8 data_counter = 0;
+
+    if (start_addr >= 20 || reg_quantity > 20) {
+      data_addr_error((u8 *)data, packet);
+      return;
+    }
+
+    bool is_error = false;
+
+    for (int i = start_addr; i < start_addr + reg_quantity; i++) {
+      u16 current_val = get_double(data + 5 + data_counter * 2);
+
+      if (current_val <= 255) {
+        pinMode(i, OUTPUT);
+        shim_regs[i] = current_val;
+        analogWrite(i, current_val);
+      } else {
+        is_error = true;
+        break;
+      }
+      data_counter++;
+    }
+
+    if (is_error) {
+      value_error((u8 *)data, packet);
+      return;
+    }
+
+    // Normal response
+    crc =
+        make_checksum((u8 *)packet, 6); // slave(1) + func(1) + addr(2) + qty(2)
+    memcpy(data + 4, &crc, 2);          // after start_addr(2) + quantity(2)
+    Serial.write((u8 *)packet, 8);
+    break;
+  }
+
+  case 3: { // READ HOLDING REGISTERS
+    /*
+     * Request:
+     *   data[0..1] - starting address (2 bytes)
+     *   data[2..3] - quantity of registers (2 bytes)
+     *
+     * Response:
+     *   data[0]    - byte count (1 byte)
+     *   data[1..]  - register values (2 bytes each, big-endian)
+     */
+
+    u16 start_addr = get_double(data);
+    u16 reg_quantity = get_double(data + 2);
+
+    if (start_addr >= 20 || reg_quantity > 20) {
+      data_addr_error((u8 *)data, packet);
+      return;
+    }
+
+    u8 data_counter = 0;
+
+    for (int i = start_addr; i < start_addr + reg_quantity; i++) {
+      u16 be_reg_val = (u16)shim_regs[i] << 8; // u8 -> u16 BE
+      memcpy(data + 1 + data_counter * 2, &be_reg_val, 2);
+      data_counter++;
+    }
+
+    data[0] = data_counter * 2; // byte count
+
+    crc = make_checksum((u8 *)packet, 3 + reg_quantity * 2);
+    memcpy(data + reg_quantity * 2 + 1, &crc, 2);
+    Serial.write((u8 *)packet, 3 + 2 + reg_quantity * 2);
+    break;
+  }
+
+  default: { // ILLEGAL FUNCTION
+    packet->func_code |= 0x80;
+    data[0] = 0x01; // exception code: illegal function
+    crc = make_checksum((u8 *)packet, 3);
+    memcpy(data + 1, &crc, 2);
+    Serial.write((u8 *)packet, 5);
+    break;
+  }
+  }
+}
+
+u16 make_checksum(u8 *packet, long len) {
+  u16 crc = 0xFFFF;
+
+  for (long i = 0; i < len; i++) {
+    crc ^= packet[i];
+    for (int bit = 0; bit < 8; bit++) {
+      if (crc & 0x0001) {
+        crc >>= 1;
+        crc ^= 0xA001;
+      } else {
+        crc >>= 1;
+      }
+    }
+  }
+  return crc;
+}
+
+// ERROR HANDLERS
+
+static void value_error(u8 *data, struct packet *packet) {
+  packet->func_code |= 0x80; // set exception bit
+  data[0] = 0x03;            // exception code: illegal value
+  crc = make_checksum((u8 *)packet, 3);
+  memcpy(data + 1, &crc, 2);
+  Serial.write((u8 *)packet, 5);
+}
+
+static void data_addr_error(u8 *data, struct packet *packet) {
+  packet->func_code |= 0x80;
+  data[0] = 0x02; // exception code: illegal data address
+  crc = make_checksum((u8 *)packet, 3);
+  memcpy(data + 1, &crc, 2);
+  Serial.write((u8 *)packet, 5);
+}
