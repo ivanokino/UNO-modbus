@@ -1,17 +1,106 @@
 #!/usr/bin/env python3
 from time import sleep
 import time
+from typing import ReadOnly
 
 import serial
 
 PORT = "/dev/ttyUSB0"
 BOUDRATE = 9600
 
+
+def test(_bytes: str, ser, excepted_resp: str, test_name: str):
+    ser.write(bytes.fromhex(_bytes))
+    time.sleep(0.5)
+    response = ser.read_all().hex(" ").upper()
+    if response != excepted_resp:
+        print(f"--------------- NOT PASSED TEST {test_name} -----------------------")
+    print("TEST: ", test_name, " PASSED")
+    print("response: ", response, "\n")
+
+
+mode = int(input("select the mode:\n1-write your bytes\n2-auto-test\n"))
+
 with serial.Serial(PORT, BOUDRATE, timeout=1) as ser:
-    while 1:
-        time.sleep(2)
-        data = bytes.fromhex(input("\nwrite the request, format: 01 08 ff ab\n\n"))
-        ser.write(data)
-        time.sleep(1)
-        response = ser.read_all()
-        print("response: ", response)
+    time.sleep(2)
+    if mode == 1:
+        while 1:
+            data = bytes.fromhex(input("\nwrite the request, format: 01 08 ff ab\n\n"))
+            ser.write(data)
+            time.sleep(1)
+            response = ser.read_all()
+            print("response: ", response)
+    else:
+        test("01 05 00 0D FF 00 1D F9", ser, "01 05 00 0D FF 00 1D F9", "write to pin")
+
+        # coils
+        test(
+            "01 05 00 0D FF 00 1D F9",
+            ser,
+            "01 05 00 0D FF 00 1D F9",
+            "write coil 13 TRUE",
+        )
+        test(
+            "01 01 00 0D 00 01 6C 09",
+            ser,
+            "01 01 01 01 90 48",
+            "read coil 13 (expect 1)",
+        )
+        test(
+            "01 05 00 0D 00 00 5C 09",
+            ser,
+            "01 05 00 0D 00 00 5C 09",
+            "write coil 13 FALSE",
+        )
+        test(
+            "01 01 00 0D 00 01 6C 09",
+            ser,
+            "01 01 01 00 51 88",
+            "read coil 13 (expect 0)",
+        )
+
+        test(
+            "01 0F 00 02 00 08 01 AA 07 2A",
+            ser,
+            "01 0F 00 02 00 08 F5 CD",
+            "write 8 coils (pins 2..9) = 0xAA",
+        )
+        test(
+            "01 01 00 02 00 08 9C 0C",
+            ser,
+            "01 01 01 AA D1 F7",
+            "read 8 coils (pins 2..9)",
+        )
+
+        # registers
+        test(
+            "01 06 00 03 00 80 78 6A",
+            ser,
+            "01 06 00 03 00 80 78 6A",
+            "write single reg 3 (pin 3 PWM = 128)",
+        )
+        test(
+            "01 03 00 03 00 01 74 0A", ser, "01 03 02 00 80 B9 E4", "read single reg 3"
+        )
+
+        test(
+            "01 10 00 05 00 02 04 00 64 00 C8 73 D9",
+            ser,
+            "01 10 00 05 00 02 51 C9",
+            "write 2 regs (pins 5, 6 = 100, 200)",
+        )
+        test(
+            "01 03 00 05 00 02 D4 0A",
+            ser,
+            "01 03 04 00 64 00 C8 BA 7A",
+            "read 2 regs (pins 5, 6)",
+        )
+
+        test(
+            "01 07 00 00 00 01 75 CA",
+            ser,
+            "01 87 01 82 30",
+            "invalid function code 0x07",
+        )
+        test("01 03 27 0F 00 01 BE BD", ser, "01 83 02 C0 F1", "invalid address 9999 ")
+        test("02 03 00 00 00 01 84 39", ser, "", "wrong slave ID 2 (no response)")
