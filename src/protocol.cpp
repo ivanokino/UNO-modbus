@@ -1,7 +1,6 @@
-#pragma once
+#include "headers.h"
 #include <Arduino.h>
 
-#include "headers.h"
 extern byte shim_regs[20];
 
 u16 get_double(const byte *addr) { return (*addr << 8) | *(addr + 1); }

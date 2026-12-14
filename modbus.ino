@@ -1,9 +1,8 @@
+#include "config.h"
 #include "src/headers.h"
-
-void setup() {
-  Serial.begin(9600);
-  pinMode(LED_BUILTIN, OUTPUT);
-  pinMode(7, OUTPUT);
+void setup() { Serial.begin(BAUDRATE);
+pinMode(LED_BUILTIN, OUTPUT);
+digitalWrite(LED_BUILTIN, LOW);
 }
 
 u8 shim_regs[20] = {0};
@@ -20,8 +19,11 @@ void loop() {
     if (serial_byte_counter >= 2 &&
         make_checksum(buffer, serial_byte_counter - 2) ==
             *(u16 *)(buffer + serial_byte_counter - 2)) {
+
       struct packet *packet = (struct packet *)buffer;
-      parse_packet(packet, serial_byte_counter);
+      if (packet->slave_id == SLAVEID) {
+        parse_packet(packet, serial_byte_counter);
+      }
     }
     serial_byte_counter = 0;
   }

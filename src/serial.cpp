@@ -1,6 +1,5 @@
-
-#pragma once
 #include <Arduino.h>
+
 extern unsigned long serial_byte_counter;
 extern unsigned long serial_last_pack;
 void parse_into_arr(byte *buffer) {
