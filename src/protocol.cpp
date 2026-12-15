@@ -1,8 +1,15 @@
 #include "headers.h"
 #include <Arduino.h>
+#define RET_IF_BROADCAST                                                       \
+  do {                                                                         \
+    if (no_resp) {                                                             \
+      no_resp = false;                                                         \
+      return;                                                                  \
+    }                                                                          \
+  } while (0)
 
 extern byte shim_regs[20];
-
+extern bool no_resp;
 u16 get_double(const byte *addr) { return (*addr << 8) | *(addr + 1); }
 
 static void value_error(u8 *data, struct packet *packet);
@@ -29,11 +36,13 @@ void parse_packet(struct packet *packet, long len) {
     u16 toread_count = get_double(data + 2);
 
     if (toread_start + toread_count > 20) {
+      RET_IF_BROADCAST;
       value_error(data, packet);
       return;
     }
 
     if (toread_start >= 20 || toread_count > 20) {
+      RET_IF_BROADCAST;
       data_addr_error(data, packet);
       return;
     }
@@ -61,6 +70,7 @@ void parse_packet(struct packet *packet, long len) {
       write_counter++;
     }
 
+    RET_IF_BROADCAST;
     // Response
     data[0] = write_counter;          // byte count
     u8 total_len = write_counter + 5; // header(4) + bytecount(1) + CRC(2) - 2
@@ -83,6 +93,7 @@ void parse_packet(struct packet *packet, long len) {
     u16 value = get_double(&packet->data + 2);
 
     if (addr >= 20) {
+      RET_IF_BROADCAST;
       data_addr_error(data, packet);
       return;
     }
@@ -95,6 +106,7 @@ void parse_packet(struct packet *packet, long len) {
       digitalWrite(addr, LOW);
     }
 
+    RET_IF_BROADCAST;
     Serial.write((u8 *)packet, len);
     break;
   }
@@ -117,6 +129,7 @@ void parse_packet(struct packet *packet, long len) {
     u8 data_byte_count = data[4];
 
     if (towrite_start >= 20 || towrite_count > 20) {
+      RET_IF_BROADCAST;
       data_addr_error(data, packet);
       return;
     }
@@ -142,6 +155,7 @@ void parse_packet(struct packet *packet, long len) {
       }
     }
 
+    RET_IF_BROADCAST;
     u16 resp_crc = make_checksum((u8 *)packet, 6); // first 6 bytes + CRC
     memcpy((u8 *)packet + 6, &resp_crc, 2);
     Serial.write((u8 *)packet, 8);
@@ -161,11 +175,13 @@ void parse_packet(struct packet *packet, long len) {
     u16 register_value = get_double(data + 2);
 
     if (register_addr >= 20) {
+      RET_IF_BROADCAST;
       data_addr_error((u8 *)data, packet);
       return;
     }
 
     if (register_value > 255) {
+      RET_IF_BROADCAST;
       value_error((u8 *)data, packet);
       return;
     }
@@ -174,6 +190,7 @@ void parse_packet(struct packet *packet, long len) {
     shim_regs[register_addr] = register_value;
     analogWrite(register_addr, register_value);
 
+    RET_IF_BROADCAST;
     // Normal response (request echo)
     Serial.write((u8 *)packet, 8);
     break;
@@ -198,6 +215,7 @@ void parse_packet(struct packet *packet, long len) {
     u8 data_counter = 0;
 
     if (start_addr >= 20 || reg_quantity > 20) {
+      RET_IF_BROADCAST;
       data_addr_error((u8 *)data, packet);
       return;
     }
@@ -219,10 +237,12 @@ void parse_packet(struct packet *packet, long len) {
     }
 
     if (is_error) {
+      RET_IF_BROADCAST;
       value_error((u8 *)data, packet);
       return;
     }
 
+    RET_IF_BROADCAST;
     // Normal response
     crc =
         make_checksum((u8 *)packet, 6); // slave(1) + func(1) + addr(2) + qty(2)
@@ -246,6 +266,7 @@ void parse_packet(struct packet *packet, long len) {
     u16 reg_quantity = get_double(data + 2);
 
     if (start_addr >= 20 || reg_quantity > 20) {
+      RET_IF_BROADCAST;
       data_addr_error((u8 *)data, packet);
       return;
     }
@@ -258,6 +279,9 @@ void parse_packet(struct packet *packet, long len) {
       data_counter++;
     }
 
+    RET_IF_BROADCAST;
+
+    // RESPONSE
     data[0] = data_counter * 2; // byte count
 
     crc = make_checksum((u8 *)packet, 3 + reg_quantity * 2);
@@ -267,6 +291,7 @@ void parse_packet(struct packet *packet, long len) {
   }
 
   default: { // ILLEGAL FUNCTION
+    RET_IF_BROADCAST;
     packet->func_code |= 0x80;
     data[0] = 0x01; // exception code: illegal function
     crc = make_checksum((u8 *)packet, 3);
