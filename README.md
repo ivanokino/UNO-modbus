@@ -36,7 +36,7 @@ Writing a value of `250` to holding register `2` calls:
 
 ## Register Format
 
-Holding registers are stored internally as 8-bit values in `shim_regs[20]`.
+Holding registers are stored internally as 8-bit values in `shim_regs[20]`
 
 When sent over Modbus, each value is placed in the high byte of the 16-bit register. The low byte is always `0x00`
 
@@ -64,12 +64,8 @@ Run the script:
 
 ```bash
 python3 ./tests/write.py
+select the mode:
+1-write your bytes
+2-auto-test
 ```
-
-Enter a Modbus RTU request as hexadecimal bytes separated by spaces. For example:
-
-```text
-01 05 00 0D FF 00 1D F9
-```
-
 
