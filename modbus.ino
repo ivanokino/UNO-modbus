@@ -5,6 +5,7 @@ void setup() {
   pinMode(LED_BUILTIN, OUTPUT);
   digitalWrite(LED_BUILTIN, LOW);
 }
+unsigned long interval = (BAUDRATE > 19200) ? 1750UL : (38500000UL / BAUDRATE);
 
 u8 shim_regs[20] = {0};
 
@@ -16,7 +17,7 @@ void loop() {
 
   parse_into_arr(buffer);
 
-  if (millis() - serial_last_pack >= 4) {
+  if (micros() - serial_last_pack >= interval) {
     if (serial_byte_counter >= 2 &&
         make_checksum(buffer, serial_byte_counter - 2) ==
             *(u16 *)(buffer + serial_byte_counter - 2)) {

@@ -9,7 +9,7 @@ void parse_into_arr(byte *buffer) {
     if (serial_byte_counter < 256) {
       buffer[serial_byte_counter] = data;
       serial_byte_counter++;
-      serial_last_pack = millis();
+      serial_last_pack = micros();
     }
   }
 }
