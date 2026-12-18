@@ -1,5 +1,7 @@
 #include "headers.h"
 #include <Arduino.h>
+
+extern bool no_resp;
 #define RET_IF_BROADCAST                                                       \
   do {                                                                         \
     if (no_resp) {                                                             \
@@ -9,12 +11,14 @@
   } while (0)
 
 extern byte shim_regs[20];
-extern bool no_resp;
+extern u16 tone_regs[2];
+
 u16 get_double(const byte *addr) { return (*addr << 8) | *(addr + 1); }
 
 static void value_error(u8 *data, struct packet *packet);
 static void data_addr_error(u8 *data, struct packet *packet);
-
+static void func_for_tone(u16 register_addr, u16 register_value,
+                          struct packet *packet);
 u16 crc = 0;
 
 void parse_packet(struct packet *packet, long len) {
@@ -22,7 +26,7 @@ void parse_packet(struct packet *packet, long len) {
 
   switch (packet->func_code) {
   case 1: { // READ MULTIPLE COILS
-    /*
+    /*)
      * Request:
      *   data[0..1] - starting address (2 bytes)
      *   data[2..3] - quantity of coils (2 bytes)
@@ -174,7 +178,12 @@ void parse_packet(struct packet *packet, long len) {
     u16 register_addr = get_double(data);
     u16 register_value = get_double(data + 2);
 
-    if (register_addr >= 20) {
+    if (register_addr > 19) {
+      if (register_addr < 24) {
+        func_for_tone(register_addr, register_value, packet);
+        return;
+      }
+
       RET_IF_BROADCAST;
       data_addr_error((u8 *)data, packet);
       return;
@@ -244,9 +253,9 @@ void parse_packet(struct packet *packet, long len) {
 
     RET_IF_BROADCAST;
     // Normal response
-    crc =
-        make_checksum((u8 *)packet, 6); // slave(1) + func(1) + addr(2) + qty(2)
-    memcpy(data + 4, &crc, 2);          // after start_addr(2) + quantity(2)
+    crc = make_checksum((u8 *)packet,
+                        6);    // slave(1) + func(1) + addr(2) + qty(2)
+    memcpy(data + 4, &crc, 2); // after start_addr(2) + quantity(2)
     Serial.write((u8 *)packet, 8);
     break;
   }
@@ -335,4 +344,41 @@ static void data_addr_error(u8 *data, struct packet *packet) {
   crc = make_checksum((u8 *)packet, 3);
   memcpy(data + 1, &crc, 2);
   Serial.write((u8 *)packet, 5);
+}
+
+static void func_for_tone(u16 register_addr, u16 register_value,
+                          struct packet *packet) {
+  switch (register_addr) {
+  case 20: // select pin for tone
+    shim_regs[20] = register_value;
+    if (packet->slave_id)
+      Serial.write((u8 *)packet, 8);
+    return 0;
+
+  case 21: // on or off tone
+    pinMode(shim_regs[20], OUTPUT);
+    if (register_value == 1)
+      tone(shim_regs[20], tone_regs[0], tone_regs[1]);
+    if (register_value == 0)
+      noTone(shim_regs[20]);
+    if (packet->slave_id)
+      Serial.write((u8 *)packet, 8);
+    return 0;
+
+  case 22:
+    tone_regs[0] = register_value; // frequency
+    if (packet->slave_id)
+      Serial.write((u8 *)packet, 8);
+    return 0;
+
+  case 23:
+    tone_regs[1] = register_value; // duration
+    if (packet->slave_id)
+      Serial.write((u8 *)packet, 8);
+    return 0;
+  default:
+    return 1;
+
+    break;
+  }
 }
