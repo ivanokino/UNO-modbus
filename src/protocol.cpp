@@ -39,13 +39,13 @@ void parse_packet(struct packet *packet, long len) {
     u16 toread_start = ntohsp(data);
     u16 toread_count = ntohsp(data + 2);
 
-    if (toread_start + toread_count > 20) {
+    if (toread_count == 0 || toread_count > 2000) {
       RET_IF_BROADCAST;
       value_error(data, packet);
       return;
     }
 
-    if (toread_start >= 20 || toread_count > 20) {
+    if (toread_start + toread_count > 19 || toread_start < 2) {
       RET_IF_BROADCAST;
       data_addr_error(data, packet);
       return;
@@ -96,7 +96,7 @@ void parse_packet(struct packet *packet, long len) {
     u16 addr = ntohsp(&packet->data);
     u16 value = ntohsp(&packet->data + 2);
 
-    if (addr >= 20) {
+    if (addr > 19) {
       RET_IF_BROADCAST;
       data_addr_error(data, packet);
       return;
@@ -132,7 +132,7 @@ void parse_packet(struct packet *packet, long len) {
     u16 towrite_count = ntohsp(data + 2);
     u8 data_byte_count = data[4];
 
-    if (towrite_start >= 20 || towrite_count > 20) {
+    if (towrite_start + towrite_count > 19 || towrite_start < 2) {
       RET_IF_BROADCAST;
       data_addr_error(data, packet);
       return;
@@ -223,32 +223,44 @@ void parse_packet(struct packet *packet, long len) {
     u8 byte_count = data[4];
     u8 data_counter = 0;
 
-    if (start_addr >= 20 || reg_quantity > 20) {
+    if (start_addr + reg_quantity > 24 || start_addr < 2) {
       RET_IF_BROADCAST;
       data_addr_error((u8 *)data, packet);
       return;
     }
 
-    bool is_error = false;
+    for (int i = start_addr; i < start_addr + reg_quantity;
+         i++) { // checking data values before writing
+      u16 current_val = ntohsp(data + 5 + data_counter * 2);
+      if (current_val > 255 && i < 21) {
+        RET_IF_BROADCAST;
+        value_error((u8 *)data, (struct packet *)packet);
+        return;
+      }
+      data_counter++;
+    }
+    data_counter = 0;
 
     for (int i = start_addr; i < start_addr + reg_quantity; i++) {
       u16 current_val = ntohsp(data + 5 + data_counter * 2);
 
-      if (current_val <= 255) {
+      if (i > 19 && i < 24) { // if master tries to write tone() u16 parameters
+        switch (i) {
+        case 20:
+        case 21:
+          shim_regs[i] = current_val;
+          break;
+        case 22:
+        case 23:
+          tone_regs[i - 22] = current_val;
+          break;
+        }
+      } else {
         pinMode(i, OUTPUT);
         shim_regs[i] = current_val;
         analogWrite(i, current_val);
-      } else {
-        is_error = true;
-        break;
       }
       data_counter++;
-    }
-
-    if (is_error) {
-      RET_IF_BROADCAST;
-      value_error((u8 *)data, packet);
-      return;
     }
 
     RET_IF_BROADCAST;
@@ -274,7 +286,8 @@ void parse_packet(struct packet *packet, long len) {
     u16 start_addr = ntohsp(data);
     u16 reg_quantity = ntohsp(data + 2);
 
-    if (start_addr >= 25 || reg_quantity > 20) {
+    if (start_addr + reg_quantity > 24 || start_addr < 2) {
+
       RET_IF_BROADCAST;
       data_addr_error((u8 *)data, packet);
       return;
