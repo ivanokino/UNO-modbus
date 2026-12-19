@@ -13,7 +13,7 @@ extern bool no_resp;
 extern byte shim_regs[20];
 extern u16 tone_regs[2];
 
-u16 get_double(const byte *addr) { return (*addr << 8) | *(addr + 1); }
+u16 ntohsp(const byte *addr) { return (*addr << 8) | *(addr + 1); }
 
 static void value_error(u8 *data, struct packet *packet);
 static void data_addr_error(u8 *data, struct packet *packet);
@@ -36,8 +36,8 @@ void parse_packet(struct packet *packet, long len) {
      *   data[1..]  - coil status (1 bit per coil)
      */
 
-    u16 toread_start = get_double(data);
-    u16 toread_count = get_double(data + 2);
+    u16 toread_start = ntohsp(data);
+    u16 toread_count = ntohsp(data + 2);
 
     if (toread_start + toread_count > 20) {
       RET_IF_BROADCAST;
@@ -93,8 +93,8 @@ void parse_packet(struct packet *packet, long len) {
      * Response: request echo
      */
 
-    u16 addr = get_double(&packet->data);
-    u16 value = get_double(&packet->data + 2);
+    u16 addr = ntohsp(&packet->data);
+    u16 value = ntohsp(&packet->data + 2);
 
     if (addr >= 20) {
       RET_IF_BROADCAST;
@@ -128,8 +128,8 @@ void parse_packet(struct packet *packet, long len) {
      *   data[2..3] - number of coils written (2 bytes)
      */
 
-    u16 towrite_start = get_double(data);
-    u16 towrite_count = get_double(data + 2);
+    u16 towrite_start = ntohsp(data);
+    u16 towrite_count = ntohsp(data + 2);
     u8 data_byte_count = data[4];
 
     if (towrite_start >= 20 || towrite_count > 20) {
@@ -175,8 +175,8 @@ void parse_packet(struct packet *packet, long len) {
      * Response: request echo
      */
 
-    u16 register_addr = get_double(data);
-    u16 register_value = get_double(data + 2);
+    u16 register_addr = ntohsp(data);
+    u16 register_value = ntohsp(data + 2);
 
     if (register_addr > 19) {
       if (register_addr < 24) {
@@ -218,8 +218,8 @@ void parse_packet(struct packet *packet, long len) {
      *   data[2..3] - quantity of registers written (2 bytes)
      */
 
-    u16 start_addr = get_double(data);
-    u16 reg_quantity = get_double(data + 2);
+    u16 start_addr = ntohsp(data);
+    u16 reg_quantity = ntohsp(data + 2);
     u8 byte_count = data[4];
     u8 data_counter = 0;
 
@@ -232,7 +232,7 @@ void parse_packet(struct packet *packet, long len) {
     bool is_error = false;
 
     for (int i = start_addr; i < start_addr + reg_quantity; i++) {
-      u16 current_val = get_double(data + 5 + data_counter * 2);
+      u16 current_val = ntohsp(data + 5 + data_counter * 2);
 
       if (current_val <= 255) {
         pinMode(i, OUTPUT);
@@ -271,10 +271,10 @@ void parse_packet(struct packet *packet, long len) {
      *   data[1..]  - register values (2 bytes each, big-endian)
      */
 
-    u16 start_addr = get_double(data);
-    u16 reg_quantity = get_double(data + 2);
+    u16 start_addr = ntohsp(data);
+    u16 reg_quantity = ntohsp(data + 2);
 
-    if (start_addr >= 20 || reg_quantity > 20) {
+    if (start_addr >= 25 || reg_quantity > 20) {
       RET_IF_BROADCAST;
       data_addr_error((u8 *)data, packet);
       return;
@@ -283,9 +283,18 @@ void parse_packet(struct packet *packet, long len) {
     u8 data_counter = 0;
 
     for (int i = start_addr; i < start_addr + reg_quantity; i++) {
-      u16 be_reg_val = (u16)shim_regs[i] << 8; // u8 -> u16 BE
-      memcpy(data + 1 + data_counter * 2, &be_reg_val, 2);
-      data_counter++;
+      if (i == 22 || i == 23) { // if master tries to read tone() u16 parameters
+        u16 be_reg_val = ntohsp((
+            const byte *)(tone_regs + i - 22)); // if first reg: tone_regs +0,
+                                                // else tone regs + 1 (+2 bytes)
+
+        memcpy(data + 1 + data_counter * 2, &be_reg_val, 2);
+        data_counter++;
+      } else {
+        u16 be_reg_val = (u16)shim_regs[i] << 8; // u8 -> u16 BE
+        memcpy(data + 1 + data_counter * 2, &be_reg_val, 2);
+        data_counter++;
+      }
     }
 
     RET_IF_BROADCAST;
