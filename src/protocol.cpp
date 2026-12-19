@@ -353,7 +353,7 @@ static void func_for_tone(u16 register_addr, u16 register_value,
     shim_regs[20] = register_value;
     if (packet->slave_id)
       Serial.write((u8 *)packet, 8);
-    return 0;
+    return;
 
   case 21: // on or off tone
     pinMode(shim_regs[20], OUTPUT);
@@ -363,21 +363,21 @@ static void func_for_tone(u16 register_addr, u16 register_value,
       noTone(shim_regs[20]);
     if (packet->slave_id)
       Serial.write((u8 *)packet, 8);
-    return 0;
+    return;
 
   case 22:
     tone_regs[0] = register_value; // frequency
     if (packet->slave_id)
       Serial.write((u8 *)packet, 8);
-    return 0;
+    return;
 
   case 23:
     tone_regs[1] = register_value; // duration
     if (packet->slave_id)
       Serial.write((u8 *)packet, 8);
-    return 0;
+    return;
   default:
-    return 1;
+    return;
 
     break;
   }
