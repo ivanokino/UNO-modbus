@@ -16,29 +16,23 @@ Lightweight Modbus RTU slave implementation for Arduino. Supports coils and hold
 ## Hardware
 
 - Board: Arduino Uno
-- Interface: Serial
 - Default baud rate: `9600`
 - Slave ID: `1`
 
 ## Memory Map
-1 to 1 mapping: 
-Writing a value of `250` to holding register `2` calls:
 
+Holding registers `0–19` map 1:1 to Arduino pins: writing `250` to holding
+register `2` calls `analogWrite(2, 250)`.
 
-```cpp
- analogWrite(2, 250)
-```
+| Address | Type | Count | Notes |
+|---------|------|-------|-------|
+| `0–19` | Coils | 20 | |
+| `0–19` | Holding registers | 20 | 8-bit value → `analogWrite(pin, value)`; register address = pin |
+| `20` | Holding register | 1 | `tone()` pin (8-bit value) |
+| `21` | Holding register | 1 | `tone()` control: `0` = off, `1` = on |
+| `22` | Holding register | 1 | `tone()` frequency, Hz (16-bit) |
+| `23` | Holding register | 1 | `tone()` duration, ms (16-bit) |
 
-| Address Range | Type |  
-|---------------|------|
-| `0–19` | Coils | 20 |
-| `0–19` | Holding Registers |
-
-## Register Format
-
-Holding registers are stored internally as 8-bit values in `shim_regs[20]`
-
-When sent over Modbus, each value is placed in the high byte of the 16-bit register. The low byte is always `0x00`
 
 ## Build and Upload
 
@@ -55,7 +49,6 @@ arduino-cli upload -b arduino:avr:uno -p /dev/{UR PORT} .
 
 The test script uses Python and `pyserial`.
 
-
 ```bash
 pip install pyserial
 ```
@@ -68,4 +61,3 @@ select the mode:
 1-write your bytes
 2-auto-test
 ```
-
