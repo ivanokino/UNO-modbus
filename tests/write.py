@@ -179,30 +179,3 @@ with serial.Serial(PORT, BOUDRATE, timeout=1) as ser:
         "01 03 04 00 32 00 96 DB 92",
         "verify PWM pins 5,6 = 50,150",
     )
-
-    print("\nResetting all pins")
-
-    def modbus_crc(data):
-        crc = 0xFFFF
-
-        for byte in data:
-            crc ^= byte
-            for _ in range(8):
-                if crc & 1:
-                    crc = (crc >> 1) ^ 0xA001
-                else:
-                    crc >>= 1
-
-        return crc
-
-    for addr in range(2, 20):
-        packet = bytes([0x01, 0x05]) + addr.to_bytes(2, "big") + bytes.fromhex("00 00")
-
-        crc = modbus_crc(packet)
-        packet += crc.to_bytes(2, "little")
-
-        ser.write(packet)
-        time.sleep(0.08)
-        ser.read_all()
-
-    print("Cleanup complete")
