@@ -1,7 +1,15 @@
 #include "headers.h"
 #include <Arduino.h>
 
-extern bool no_resp;
+#define FUNC_CONTROL_REG 21
+#define u8_REG_ARG1 20
+#define u16_REG_ARG1 22
+#define u16_REG_ARG2 23
+
+#define PIN_MAX 19
+#define REG_MAX 23
+#define PIN_MIN 2
+
 #define RET_IF_BROADCAST                                                       \
   do {                                                                         \
     if (no_resp) {                                                             \
@@ -12,13 +20,14 @@ extern bool no_resp;
 
 extern byte shim_regs[20];
 extern u16 tone_regs[2];
+extern bool no_resp;
 
 u16 ntohsp(const byte *addr) { return (*addr << 8) | *(addr + 1); }
 
 static void value_error(u8 *data, struct packet *packet);
 static void data_addr_error(u8 *data, struct packet *packet);
-static void func_for_tone(u16 register_addr, u16 register_value,
-                          struct packet *packet);
+static void do_arduino_func(u16 register_addr, u16 register_value,
+                            struct packet *packet);
 u16 crc = 0;
 
 void parse_packet(struct packet *packet, long len) {
@@ -45,7 +54,7 @@ void parse_packet(struct packet *packet, long len) {
       return;
     }
 
-    if (toread_start + toread_count > 19 || toread_start < 2) {
+    if (toread_start + toread_count > PIN_MAX || toread_start < PIN_MIN) {
       RET_IF_BROADCAST;
       data_addr_error(data, packet);
       return;
@@ -78,8 +87,8 @@ void parse_packet(struct packet *packet, long len) {
     // Response
     data[0] = write_counter;          // byte count
     u8 total_len = write_counter + 5; // header(4) + bytecount(1) + CRC(2) - 2
-    crc = make_checksum((u8 *)packet, total_len - 2);
-    memcpy(&data[write_counter + 1], &crc, 2); // +1 for bytecount
+    crc = make_checksum((u8 *)packet, total_len - 2); //
+    memcpy(&data[write_counter + 1], &crc, 2);        // +1 for bytecount
     Serial.write((u8 *)packet, total_len);
     break;
   }
@@ -96,7 +105,7 @@ void parse_packet(struct packet *packet, long len) {
     u16 addr = ntohsp(&packet->data);
     u16 value = ntohsp(&packet->data + 2);
 
-    if (addr > 19) {
+    if (addr > PIN_MAX) {
       RET_IF_BROADCAST;
       data_addr_error(data, packet);
       return;
@@ -132,7 +141,7 @@ void parse_packet(struct packet *packet, long len) {
     u16 towrite_count = ntohsp(data + 2);
     u8 data_byte_count = data[4];
 
-    if (towrite_start + towrite_count > 19 || towrite_start < 2) {
+    if (towrite_start + towrite_count > REG_MAX || towrite_start < 2) {
       RET_IF_BROADCAST;
       data_addr_error(data, packet);
       return;
@@ -178,9 +187,9 @@ void parse_packet(struct packet *packet, long len) {
     u16 register_addr = ntohsp(data);
     u16 register_value = ntohsp(data + 2);
 
-    if (register_addr > 19) {
+    if (register_addr > PIN_MAX) {
       if (register_addr < 24) {
-        func_for_tone(register_addr, register_value, packet);
+        do_arduino_func(register_addr, register_value, packet);
         return;
       }
 
@@ -223,7 +232,7 @@ void parse_packet(struct packet *packet, long len) {
     u8 byte_count = data[4];
     u8 data_counter = 0;
 
-    if (start_addr + reg_quantity > 24 || start_addr < 2) {
+    if (start_addr + reg_quantity > PIN_MAX || start_addr < 2) {
       RET_IF_BROADCAST;
       data_addr_error((u8 *)data, packet);
       return;
@@ -232,7 +241,7 @@ void parse_packet(struct packet *packet, long len) {
     for (int i = start_addr; i < start_addr + reg_quantity;
          i++) { // checking data values before writing
       u16 current_val = ntohsp(data + 5 + data_counter * 2);
-      if (current_val > 255 && i < 21) {
+      if (current_val > 255 && i < u8_REG_ARG1) {
         RET_IF_BROADCAST;
         value_error((u8 *)data, (struct packet *)packet);
         return;
@@ -244,14 +253,15 @@ void parse_packet(struct packet *packet, long len) {
     for (int i = start_addr; i < start_addr + reg_quantity; i++) {
       u16 current_val = ntohsp(data + 5 + data_counter * 2);
 
-      if (i > 19 && i < 24) { // if master tries to write tone() u16 parameters
+      if (i > PIN_MAX &&
+          i < REG_MAX) { // if master tries to write tone() u16 parameters
         switch (i) {
-        case 20:
-        case 21:
+        case u8_REG_ARG1:
+        case FUNC_CONTROL_REG:
           shim_regs[i] = current_val;
           break;
-        case 22:
-        case 23:
+        case u16_REG_ARG1:
+        case u16_REG_ARG2:
           tone_regs[i - 22] = current_val;
           break;
         }
@@ -286,7 +296,7 @@ void parse_packet(struct packet *packet, long len) {
     u16 start_addr = ntohsp(data);
     u16 reg_quantity = ntohsp(data + 2);
 
-    if (start_addr + reg_quantity > 24 || start_addr < 2) {
+    if (start_addr + reg_quantity > REG_MAX || start_addr < 2) {
 
       RET_IF_BROADCAST;
       data_addr_error((u8 *)data, packet);
@@ -296,7 +306,8 @@ void parse_packet(struct packet *packet, long len) {
     u8 data_counter = 0;
 
     for (int i = start_addr; i < start_addr + reg_quantity; i++) {
-      if (i == 22 || i == 23) { // if master tries to read tone() u16 parameters
+      if (i == u16_REG_ARG1 ||
+          i == u16_REG_ARG2) { // if master tries to read tone() u16 parameters
         u16 be_reg_val = ntohsp((
             const byte *)(tone_regs + i - 22)); // if first reg: tone_regs +0,
                                                 // else tone regs + 1 (+2 bytes)
@@ -367,17 +378,17 @@ static void data_addr_error(u8 *data, struct packet *packet) {
   memcpy(data + 1, &crc, 2);
   Serial.write((u8 *)packet, 5);
 }
-
-static void func_for_tone(u16 register_addr, u16 register_value,
-                          struct packet *packet) {
+// only suppots tone() yet
+static void do_arduino_func(u16 register_addr, u16 register_value,
+                            struct packet *packet) {
   switch (register_addr) {
-  case 20: // select pin for tone
+  case u8_REG_ARG1: // select pin for tone
     shim_regs[20] = register_value;
     if (packet->slave_id)
       Serial.write((u8 *)packet, 8);
     return;
 
-  case 21: // on or off tone
+  case FUNC_CONTROL_REG: // on or off tone
     pinMode(shim_regs[20], OUTPUT);
     if (register_value == 1)
       tone(shim_regs[20], tone_regs[0], tone_regs[1]);
@@ -387,13 +398,13 @@ static void func_for_tone(u16 register_addr, u16 register_value,
       Serial.write((u8 *)packet, 8);
     return;
 
-  case 22:
+  case u16_REG_ARG1:
     tone_regs[0] = register_value; // frequency
     if (packet->slave_id)
       Serial.write((u8 *)packet, 8);
     return;
 
-  case 23:
+  case u16_REG_ARG2:
     tone_regs[1] = register_value; // duration
     if (packet->slave_id)
       Serial.write((u8 *)packet, 8);
