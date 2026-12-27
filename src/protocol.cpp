@@ -341,6 +341,48 @@ void parse_packet(struct packet *packet, long len) {
     Serial.write((u8 *)packet, 8);
     break;
   }
+  case 4: // READ INPUT REGISTERS
+  {
+    /*
+     * Request:
+     *   data[0..1] - starting address (2 bytes)
+     *   data[2..3] - quantity of registers (2 bytes)
+     *
+     * Response:
+     *   data[0]    - byte count (1 byte)
+     *   data[1..]  - register values (2 bytes each, big-endian)
+     */
+
+    u16 start_addr = ntohsp(data);
+    u16 reg_quantity = ntohsp(data + 2);
+
+    if (start_addr + reg_quantity > REG_MAX || start_addr < 2) {
+
+      RET_IF_BROADCAST;
+      data_addr_error((u8 *)data, packet);
+      return;
+    }
+
+    u8 data_counter = 0;
+
+    for (int i = start_addr; i < start_addr + reg_quantity; i++) {
+      pinMode(i, INPUT);
+      u16 be_reg_val = analogRead(i);
+      be_reg_val = ntohsp((const byte *)&be_reg_val);
+      memcpy(data + 1 + data_counter * 2, &be_reg_val, 2);
+      data_counter++;
+    }
+
+    RET_IF_BROADCAST;
+
+    // RESPONSE
+    data[0] = data_counter * 2; // byte count
+
+    crc = make_checksum((u8 *)packet, 3 + reg_quantity * 2);
+    memcpy(data + reg_quantity * 2 + 1, &crc, 2);
+    Serial.write((u8 *)packet, 3 + 2 + reg_quantity * 2);
+    break;
+  }
 
   case 3: { // READ HOLDING REGISTERS
     /*
