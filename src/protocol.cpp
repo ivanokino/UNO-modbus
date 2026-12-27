@@ -292,7 +292,7 @@ void parse_packet(struct packet *packet, long len) {
     u8 byte_count = data[4];
     u8 data_counter = 0;
 
-    if (start_addr + reg_quantity > PIN_MAX || start_addr < 2) {
+    if (start_addr + reg_quantity > REG_MAX || start_addr < 2) {
       RET_IF_BROADCAST;
       data_addr_error((u8 *)data, packet);
       return;
