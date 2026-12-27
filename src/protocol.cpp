@@ -93,6 +93,66 @@ void parse_packet(struct packet *packet, long len) {
     break;
   }
 
+  case 2: { // READ DISCRETE INPUT
+    /*)
+     * Request:
+     *   data[0..1] - starting address (2 bytes)
+     *   data[2..3] - quantity of inputs (2 bytes)
+     *
+     * Response:
+     *   data[0]    - byte count (quantity / 8)
+     *   data[1..]  - coil status (1 bit per coil)
+     */
+    u16 toread_start = ntohsp(data);
+    u16 toread_count = ntohsp(data + 2);
+
+    if (toread_count == 0 || toread_count > 2000) {
+      RET_IF_BROADCAST;
+      value_error(data, packet);
+      return;
+    }
+
+    if (toread_start + toread_count > PIN_MAX || toread_start < PIN_MIN) {
+      RET_IF_BROADCAST;
+      data_addr_error(data, packet);
+      return;
+    }
+
+    byte curr_byte = 0;
+    byte write_counter = 0;
+    byte bit_counter = 0;
+
+    for (u16 i = toread_start; i < toread_start + toread_count; i++) {
+      pinMode(i, INPUT_PULLUP);
+      if (!digitalRead(i)) { // ! cuz of INPUT_PULLUP mode
+        curr_byte |= (1 << bit_counter);
+      }
+      bit_counter++;
+
+      if (bit_counter == 8) {
+        data[write_counter + 1] = curr_byte;
+        bit_counter = 0;
+        curr_byte = 0;
+        write_counter++;
+      }
+    }
+
+    if (bit_counter > 0) {
+      data[write_counter + 1] = curr_byte;
+      write_counter++;
+    }
+
+    RET_IF_BROADCAST;
+    // Response
+    data[0] = write_counter;          // byte count
+    u8 total_len = write_counter + 5; // header(4) + bytecount(1) + CRC(2) - 2
+    crc = make_checksum((u8 *)packet, total_len - 2); //
+    memcpy(&data[write_counter + 1], &crc, 2);        // +1 for bytecount
+    Serial.write((u8 *)packet, total_len);
+    break;
+  }
+
+  break;
   case 5: { // WRITE SINGLE COIL
     /*
      * Request:
